@@ -942,7 +942,8 @@ export class AiCard {
     if (!this.buffer) return
     const ok = await copyText(this.buffer)
     window.clearTimeout(this.copyTimer)
-    this.copyButton.replaceChildren(ok ? checkIcon(13) : closeIcon(13))
+    // 只换图标，文案留着：按钮宽度不变，用户在反馈期内也知道刚才点的是「复制」。
+    this.copyButton.replaceChildren(ok ? checkIcon(13) : closeIcon(13), document.createTextNode('复制'))
     this.copyTimer = window.setTimeout(() => this.resetCopy(), COPY_FEEDBACK_MS)
   }
 
