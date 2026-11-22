@@ -120,6 +120,35 @@ function removeOverlayHosts(): void {
   }
 }
 
+/**
+ * 实例代际：写在 DOM 上，用来在**跨 JS 上下文**时认出谁是当前实例。
+ *
+ * `INSTANCE_KEY` 那套只在**同一个** isolated world 里有效。扩展刷新后，新脚本并不总能
+ * 摸到旧实例的 `globalThis`（实测就是这样：旧实例的 `teardown()` 从未被调到）。而旧实例的
+ * 1 秒轮询发现 `chrome.*` 失效后，会按「停用 / 卸载」走宽限期清理——它拆的是**文档上的**
+ * 宿主与 `CSS.highlights`，于是把新实例刚建好的浮层一并删掉，而且新实例的宿主是构造时
+ * 挂载一次的，删了不会再回来（现象：刷新扩展约十秒后，页面上的浮层全部消失）。
+ *
+ * 所以宿主与高亮注册表的归属改按**代际**判定：每个实例启动先领一张新号，退出时只有
+ * 自己仍是最新代际才动这两样；旧实例只撤自己的监听与浮层。代际是文档状态，跨上下文可见。
+ */
+const GENERATION_ATTR = 'data-inkstone-generation'
+
+/** 领一张新号；拿不到 `<html>`（理论上不会）时返回 0，那一档按「不做归属保护」处理。 */
+function claimGeneration(): number {
+  const root = document.documentElement
+  if (!root) return 0
+  const next = (Number(root.getAttribute(GENERATION_ATTR)) || 0) + 1
+  root.setAttribute(GENERATION_ATTR, String(next))
+  return next
+}
+
+function isCurrentGeneration(generation: number): boolean {
+  // 0 = 领号时没有 `<html>`：退回老行为（该拆就拆），宁可多拆也不要漏拆。
+  if (generation === 0) return true
+  return Number(document.documentElement?.getAttribute(GENERATION_ATTR) ?? 0) === generation
+}
+
 function isOverlayNode(node: EventTarget | null): boolean {
   return node instanceof Element && OVERLAY_HOSTS.has(node.localName)
 }
@@ -140,14 +169,18 @@ function currentSelection(): Range | null {
 }
 
 async function boot(): Promise<void> {
-  // 扩展更新后 `executeScript` 会把新实例注入到**同一个** isolated world，而 Chrome 不会
-  // 卸载旧实例（它的监听与 Shadow 宿主都还在，只是 `chrome.*` 已失效）。先让旧实例自己拆，
-  // 老版本没有这个能力就退化为下面按标签名清 DOM——两者都做，代价接近零。
+  // **先领代际，再拆旧实例**：旧实例的 `teardown()` 看到代际已变，就只撤自己的监听，
+  // 不动宿主与 `CSS.highlights`（那两样马上由我们重建）。
+  const generation = claimGeneration()
+  // 扩展更新后 `executeScript` 会把新实例注入进来，而 Chrome 不会卸载旧实例
+  // （它的监听与 Shadow 宿主都还在，只是 `chrome.*` 已失效）。能摸到旧实例就让先它自己拆，
+  // 摸不到（跨 JS 上下文）就退化为下面按标签名清 DOM——两者都做，代价接近零。
   try {
     currentInstance()?.teardown()
   } catch {
     // 旧实例拆到一半抛错不影响接管。
   }
+  // 不管旧实例在不在同一个上下文里，宿主一律按标签名重清一遍：代际号保证它们不会再回来拆。
   removeOverlayHosts()
 
   const index = new PageTextIndex()
@@ -263,6 +296,12 @@ async function boot(): Promise<void> {
     if (stale) return
     stale = true
     hideFloats(false)
+    // 已经不是最新代际 = 新实例早就接管了（它自己会重建 UI）：宽限期没有意义，立刻撤掉
+    // 本实例的监听与浮层。宿主与高亮注册表由 `teardown()` 里的代际判断保护，不会被误删。
+    if (!isCurrentGeneration(generation)) {
+      teardown()
+      return
+    }
     const timer = window.setTimeout(() => {
       // 已被新实例接管（或已经拆过）就不必再拆一次。
       if (disposed) return
@@ -801,9 +840,16 @@ async function boot(): Promise<void> {
     }
     spotlight.stop()
     aiCards.hideAll()
+    // 更新的实例已经接管（可能住在另一个 JS 上下文里，`INSTANCE_KEY` 摸不到它）：
+    // 宿主与高亮注册表都归它，这里动一下就会把活着的实例拆残。
+    if (!isCurrentGeneration(generation)) return
     highlighter.clear()
     removeOverlayHosts()
-    ;(globalThis as Record<string, unknown>)[INSTANCE_KEY] = undefined
+    // 只抹掉自己的登记：同上下文里若已有新实例接管，槽里放的是它的 `teardown`。
+    const slot = (globalThis as Record<string, unknown>)[INSTANCE_KEY]
+    if (slot && typeof slot === 'object' && (slot as ContentInstance).teardown === teardown) {
+      ;(globalThis as Record<string, unknown>)[INSTANCE_KEY] = undefined
+    }
   }
 
   ;(globalThis as Record<string, unknown>)[INSTANCE_KEY] = {alive: true, teardown}
