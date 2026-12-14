@@ -48,19 +48,25 @@ function clamp(text: string, max: number): string {
 }
 
 /**
- * 挑标题：候选按优先级给出（`document.title` → `og:title` → `h1`），取第一个非空。
+ * 挑标题：候选按优先级给出（`document.title` → `og:title` → `h1`），
+ * 去掉首尾空白和不可见格式字符后取第一个非空。
  *
  * 全空给 `No Title`——复制一个空行粘贴出去，用户只会以为复制坏了。
  */
 export function pickTitle(candidates: readonly string[], host: string): string {
-  const found = candidates.map((value) => value.trim()).find((value) => value.length > 0)
+  const found = candidates.map(trimTitleEdges).find((value) => value.length > 0)
   if (found === undefined) return FALLBACK_TITLE
   if (!SOCIAL_HOSTS.has(host)) return clamp(found, TITLE_MAX)
   const firstLine = found
     .split('\n')
-    .map((line) => line.trim())
+    .map(trimTitleEdges)
     .find((line) => line.length > 0)
   return clamp(firstLine ?? found, SOCIAL_TITLE_MAX)
+}
+
+/** 有些网页标题带零宽字符或方向控制符；`trim()` 不会清掉这些格式字符。 */
+function trimTitleEdges(title: string): string {
+  return title.replace(/^[\s\p{Cf}]+|[\s\p{Cf}]+$/gu, '')
 }
 
 /**

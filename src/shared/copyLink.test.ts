@@ -9,13 +9,20 @@ import {
 } from './copyLink'
 
 test('pickTitle：按候选顺序取第一个非空', () => {
-  assert.equal(pickTitle(['', '   ', 'og 标题', 'h1 标题'], 'example.com'), 'og 标题')
+  assert.equal(pickTitle(['', '\n\t\u3000', '\t\u00a0og  标题\u3000\n', 'h1 标题'], 'example.com'), 'og  标题')
   assert.equal(pickTitle(['document 标题', 'og 标题'], 'example.com'), 'document 标题')
 })
 
 test('pickTitle：全空给占位，而不是空串', () => {
   assert.equal(pickTitle([], 'example.com'), 'No Title')
   assert.equal(pickTitle(['', ' '], 'example.com'), 'No Title')
+})
+
+test('飞书标题：去掉首尾不可见字符，保留标题中间的空白', () => {
+  const hidden = '\u2064\u2061\u2063\u2062\u200D\u200B\u200C\u202C'
+  const title = pickTitle([hidden, `\t${hidden}封面 审美-飞书云文档${hidden}\u3000`], 'feishu.cn')
+  assert.equal(formatCopyLink(title, 'https://example.com', 'md'), '[封面 审美-飞书云文档](https://example.com)')
+  assert.equal(formatCopyLink(title, 'https://example.com', 'text'), '封面 审美-飞书云文档\nhttps://example.com')
 })
 
 test('pickTitle：普通站点截 256 字符', () => {
