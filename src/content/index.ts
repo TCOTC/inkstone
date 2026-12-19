@@ -26,12 +26,12 @@ import {isExtensionAlive} from './extensionAlive'
 import {anchorBox} from './aiCard'
 import {AiCards} from './aiCards'
 import {copyText} from './clipboard'
-import {isBackwardSelection} from './geometry'
 import {Highlighter, type RenderItem} from './highlighter'
 import {buildMarkerEntries} from './markerEntries'
 import {Markers, type MarkerEntry} from './markers'
 import {copyLinkText} from './pageMeta'
 import {PagePanel} from './pagePanel'
+import {activeSelection} from './selection'
 import {collectSelectionContext} from './selectionContext'
 import {Spotlight} from './spotlight'
 import {Toast} from './toast'
@@ -159,14 +159,6 @@ function isOurMutation(target: Node): boolean {
 
 /** 空索引表：`paint()` 在没有划线时用它，避免顺手把整页索引建出来。 */
 const NO_NODES: readonly Text[] = []
-
-/** 只要求「非空」；真正不建划线是锚定自己的规则（`ANCHOR_NOTICE`）。 */
-function currentSelection(): Range | null {
-  const selection = window.getSelection()
-  if (!selection || selection.rangeCount === 0) return null
-  if (selection.toString().trim().length === 0) return null
-  return selection.getRangeAt(0) ?? null
-}
 
 async function boot(): Promise<void> {
   // **先领代际，再拆旧实例**：旧实例的 `teardown()` 看到代际已变，就只撤自己的监听，
@@ -483,10 +475,10 @@ async function boot(): Promise<void> {
 
   async function createHighlight(): Promise<void> {
     if (!checkAlive()) return
-    const selection = window.getSelection()
-    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return
+    const active = activeSelection()
+    if (!active) return
 
-    const range = selection.getRangeAt(0).cloneRange()
+    const range = active.range.cloneRange()
     if (index.indexData().nodes.length === 0) index.rebuild()
 
     // 拿不到唯一位置就不落库，并把原因就地告诉用户（否则点高亮看着像没反应）。
@@ -508,7 +500,7 @@ async function boot(): Promise<void> {
       document.title
     )
 
-    selection.removeAllRanges()
+    active.selection.removeAllRanges()
     toolbar.hideAll()
     render('load')
   }
@@ -543,17 +535,17 @@ async function boot(): Promise<void> {
 
     toolbarTimer = window.setTimeout(() => {
       toolbarTimer = 0
-      const range = currentSelection()
-      if (!range) {
+      const active = activeSelection()
+      if (!active) {
         toolbar.hideAll()
         probeSelectable()
         return
       }
-      if (isInEditable(range.startContainer)) {
+      if (isInEditable(active.range.startContainer)) {
         toolbar.hideAll()
         return
       }
-      const backward = isBackwardSelection()
+      const {range, backward} = active
       if (stale) {
         toolbar.showStaleToolbar({range, backward})
         return
@@ -580,8 +572,9 @@ async function boot(): Promise<void> {
     // 在划线里拖选后松手也会走到这里：有选区就照划词那套摆（方向决定左上/右下），
     // 只剩光标（单纯点一下）时横向跟落点、纵向跟**这一行文字**（`hit.rect.top`）——
     // 直接用 `clientY` 的话，同一行里点得靠上靠下会让工具条上下跳。
-    const range = currentSelection()
-    const anchor = range ? {range, backward: isBackwardSelection()} : {x: event.clientX, top: hit.rect.top}
+    const active = activeSelection()
+    const range = active?.range ?? null
+    const anchor = active ? {range: active.range, backward: active.backward} : {x: event.clientX, top: hit.rect.top}
     if (stale) {
       toolbar.showStaleToolbar(anchor)
     } else {

@@ -145,13 +145,25 @@ export function unionBoxes(boxes: readonly Box[]): Box | null {
   return {x: left, y: top, width: right - left, height: bottom - top}
 }
 
+/** 判断选区方向要用到的字段；DOM `Selection` 与测试替身都满足。 */
+export interface SelectionDirectionLike {
+  readonly anchorNode: Node | null
+  readonly anchorOffset: number
+  readonly focusNode: Node | null
+  readonly focusOffset: number
+}
+
 /**
  * 选择方向（用 `anchorNode.compareDocumentPosition(focusNode)` 判断）：
  * - 同一节点：`anchorOffset > focusOffset` 即为反向；
  * - 跨节点：`DOCUMENT_POSITION_PRECEDING`（focus 在 anchor 之前）为反向。
+ *
+ * `selection` 省略时读文档选区；选区在影子树里时调用方要传 `ShadowRoot#getSelection()`——
+ * 文档级那份被重定向后 anchor 与 focus 落在同一个节点上，永远判成正向。
  */
-export function isBackwardSelection(): boolean {
-  const selection = window.getSelection()
+export function isBackwardSelection(
+  selection: SelectionDirectionLike | null = window.getSelection()
+): boolean {
   if (!selection || !selection.anchorNode || !selection.focusNode) return false
   const position = selection.anchorNode.compareDocumentPosition(selection.focusNode)
   if (!position) return selection.anchorOffset > selection.focusOffset

@@ -46,7 +46,11 @@ export function isInEditable(node: Node | null, depth = EDITABLE_DEPTH): boolean
   let current: Node | null = node
   for (let step = 0; current && step < depth; step += 1) {
     if (current.nodeType === Node.ELEMENT_NODE && isEditableElement(current as Element)) return true
-    current = current.parentNode
+    // 影子树里的 `parentNode` 到 ShadowRoot 就断了（宿主在 `host` 上，不是父节点）：
+    // 不跨出去就会漏掉宿主那一侧的可编辑祖先。
+    const parent: Node | null = current.parentNode
+    current =
+      parent ?? (current.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? (current as ShadowRoot).host : null)
   }
   return false
 }

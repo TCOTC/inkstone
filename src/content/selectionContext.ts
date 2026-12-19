@@ -73,7 +73,11 @@ export function collectSelectionContext(
   selected: string,
   limit?: number
 ): ContextParts {
-  const root = document.body ?? document.documentElement
+  // 选区在影子树里时从 body 走一个节点都看不到（TreeWalker 不穿影子边界），上下文会空掉；
+  // 改成从选区所在的那个根开始走。
+  const startRoot = range.startContainer.getRootNode()
+  const root =
+    startRoot instanceof ShadowRoot ? startRoot : (document.body ?? document.documentElement)
   if (!root) return pickContext([], [], selected, limit)
 
   const prevBlocks: string[] = []
