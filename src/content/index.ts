@@ -31,7 +31,7 @@ import {buildMarkerEntries} from './markerEntries'
 import {Markers, type MarkerEntry} from './markers'
 import {copyLinkText} from './pageMeta'
 import {PagePanel} from './pagePanel'
-import {activeSelection} from './selection'
+import {activeSelection, selectedText} from './selection'
 import {collectSelectionContext} from './selectionContext'
 import {Spotlight} from './spotlight'
 import {Toast} from './toast'
@@ -310,7 +310,7 @@ async function boot(): Promise<void> {
     toolbar.hideAll()
     const range = askRange
     if (!range) return
-    const text = range.toString().trim()
+    const text = selectedText(range).trim()
     if (!text) return
 
     aiCards.ask({

@@ -28,6 +28,7 @@ import {
   type Box,
   type SelectionBox
 } from './geometry'
+import {selectedText} from './selection'
 import {
   TOOLBAR_BUTTON_CSS,
   TOOLBAR_BOX_CSS,
@@ -255,7 +256,8 @@ export class Toolbar {
     this.currentId = 0
     this.aiEnabled = ai
     // 选区快照：点浮层会清掉页面选区，按钮真正被点到时 `getSelection()` 已经是空的。
-    this.copyText = range.toString()
+    // 文本要走 `selectedText`：三击整行时文字可能在嵌套的影子树里，`range.toString()` 只剩空白。
+    this.copyText = selectedText(range)
     this.copyHint = '复制选中文字'
     this.resetCopyButton()
     this.setMode('selection')
@@ -296,7 +298,7 @@ export class Toolbar {
   showAnchorToolbar(id: number, text: string, target: AnchorTarget, ai: boolean): void {
     this.currentId = id
     this.aiEnabled = ai
-    const selected = 'range' in target ? target.range.toString() : ''
+    const selected = 'range' in target ? selectedText(target.range) : ''
     const hasSelection = selected.trim().length > 0
     this.copyText = hasSelection ? selected : text
     this.copyHint = hasSelection ? '复制选中文字' : '复制这条划线'

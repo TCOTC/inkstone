@@ -6,6 +6,11 @@
  * `getClientRects()` 为空、`Range#toString()` 是空串。真实位置只保存在持有选区那个
  * `ShadowRoot` 的 `getSelection()` 里（Chrome 的非标准接口）。
  * 不取那一份，工具条只能按兜底坐标摆，位置会跑到别处。
+ *
+ * 选区在影子树里还有第二种形态：边界停在某一棵树的轻 DOM 上，但中间跨过了嵌套的
+ * 自定义组件（如 `<bili-rich-text>`，文字在它自己的影子树里）。这种范围内
+ * `Range#toString()` 只剩空白，可浏览器照样把组件里的文字画成选中（三击整行就是这样），
+ * 所以要按合成树重新收文本，见 `selectedText`。
  */
 import {isBackwardSelection} from './geometry'
 
@@ -38,10 +43,84 @@ export interface ActiveSelection {
   selection: Selection
   /** 选区真实落点的 Range（不是被重定向的文档级范围）。 */
   range: Range
-  /** 选中文字的原文（非空白）。 */
+  /** 选中文字的原文（非空白），含聚合影子树里的文字。 */
   text: string
   /** 反向选择（从后往前拖）。 */
   backward: boolean
+}
+
+/** 这些元素里的文字不算「选中文本」（和浏览器复制时一样跳过去）。 */
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'])
+
+/** 节点在合成树里的全部文字：钻进影子树，跳过脚本与样式。 */
+function composedTextUnder(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return (node as Text).data
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    const element = node as Element
+    if (SKIP_TAGS.has(element.nodeName)) return ''
+    if (element.shadowRoot) return composedTextUnder(element.shadowRoot)
+  }
+  let out = ''
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    out += composedTextUnder(child)
+  }
+  return out
+}
+
+/**
+ * Range 的选中文本，会**穿透影子树**。
+ *
+ * 快路径直接用 `range.toString()`（绝大多数选区）：只有它空白时，才说明文字可能
+ * 藏在嵌套的影子树里，改走合成树遍历。
+ *
+ * 合成树遍历的判定口径：对边界树里每个节点，用它与兄弟节点的下标组成边界点
+ * `(parent, index)`，再拿 `range.comparePoint` 判「在选区前 / 在选区内 / 在选区后」：
+ * - 整棵落在选区内的元素：直接收它的全部文本（含影子树）；
+ * - 压着边界（边界落在它的子节点之间）的元素与文本节点：继续往下走 / 按偏移切片。
+ * `comparePoint` 只认边界树里的节点，影子树里的节点不参与判定，所以不会抛错。
+ */
+function composedTextInRange(range: Range): string {
+  const root = range.commonAncestorContainer
+  if (!root || root.nodeType === Node.TEXT_NODE) return ''
+  let out = ''
+
+  const visitChildren = (parent: Node): void => {
+    for (let node = parent.firstChild, index = 0; node; node = node.nextSibling, index += 1) {
+      // 选区前：整棵跳过；选区后：后面的兄弟也不必再看。
+      const head = range.comparePoint(parent, index)
+      const tail = range.comparePoint(parent, index + 1)
+      if (tail === -1) continue
+      if (head === 1) return
+
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = node as Text
+        const from =
+          head === -1 ? (range.startContainer === text ? range.startOffset : 0) : 0
+        const to =
+          tail === 1 ? (range.endContainer === text ? range.endOffset : text.length) : text.length
+        if (to > from) out += text.data.slice(from, to)
+        continue
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) continue
+      if (head === 0 && tail === 0) {
+        out += composedTextUnder(node)
+        continue
+      }
+      visitChildren(node)
+    }
+  }
+
+  visitChildren(root)
+  return out
+}
+
+/** 选区的选中文本：`range.toString()` 空白时按合成树再收一遍。 */
+export function selectedText(range: Range): string {
+  const direct = range.toString()
+  if (direct.trim().length > 0) return direct
+  if (range.collapsed) return ''
+  // 合成树这条路的首尾空白是模板换行缩进，不是用户看见的选区内容。
+  return composedTextInRange(range).trim()
 }
 
 /** 选区内有非空白文字：只有这样的选区才值得弹工具条。 */
@@ -49,7 +128,7 @@ function hasSelectedText(selection: ShadowSelection): boolean {
   if (selection.rangeCount === 0) return false
   const range = selection.getRangeAt(0)
   if (range.collapsed) return false
-  return range.toString().trim().length > 0
+  return selectedText(range as Range).trim().length > 0
 }
 
 function pushChildren(stack: ShadowHostLike[], children: ArrayLike<ShadowHostLike>): void {
@@ -111,7 +190,7 @@ export function activeSelection(): ActiveSelection | null {
     }
   }
 
-  const text = selection.toString()
+  const text = selectedText(range)
   if (text.trim().length === 0) return null
   return {selection, range, text, backward: isBackwardSelection(selection)}
 }
